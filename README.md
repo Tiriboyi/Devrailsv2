@@ -456,6 +456,17 @@ devrailsv2 rfc start 2026-000            # the setup RFC; no branch is created
 git commit -am "RFC-2026-000: install backend dependencies in CI"
 ```
 
+## Removing devrailsv2
+Run it yourself in a terminal (the Claude Code hook blocks agents from running it):
+```bash
+node .rails/tool/bin/devrailsv2.js uninstall --dry-run   # see what would change
+node .rails/tool/bin/devrailsv2.js uninstall
+git add -A && git commit -m "Remove devrailsv2"
+```
+It unsets `core.hooksPath`, takes the devrailsv2 hooks out of `.claude/settings.json`, removes the managed block from `AGENTS.md`, `CLAUDE.md` and `.github/copilot-instructions.md` (a file that held only the block is deleted), and deletes `.githooks/`, `.rails/`, the `rails-*` prompts, commands and agents, the CI workflow/pipeline, the guides and the CodeSlice MCP entry. Your history stays: `docs/rfc/`, `docs/specs/`, `docs/changes/`, `docs/adr/`, `docs/analysis/`, `docs/STATUS.md`, `CHANGELOG.md`, the PR and issue templates.
+
+Afterwards drop the **devrailsv2** required status check from branch protection (GitHub) or the build-validation policy (Azure Repos), otherwise PRs wait for a check that never runs.
+
 ## Limits worth knowing
 - Hooks inspect tool calls; a determined agent could still write files through an unusual shell command. CI plus branch protection is the backstop that can't be bypassed locally.
 - Acceptance-criteria coverage checks that a test *references* each criterion, not that the test is good. Review the red tests; they're the cheapest place to catch a misunderstanding.

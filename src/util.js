@@ -113,6 +113,14 @@ export function upsertBlock(existing, block) {
   if (i >= 0 && j > i) return existing.slice(0, i) + block.trim() + existing.slice(j + END.length);
   return existing.replace(/\s*$/, '\n\n') + block.trim() + '\n';
 }
+/** Remove the managed block (and the blank lines around it); the user's own text is kept. */
+export function removeBlock(existing) {
+  const i = existing.indexOf(START);
+  const j = existing.indexOf(END);
+  if (i < 0 || j < i) return existing;
+  const rest = (existing.slice(0, i).replace(/\s*$/, '\n\n') + existing.slice(j + END.length).replace(/^\s*/, '')).trim();
+  return rest ? rest + '\n' : '';
+}
 export function insertAfterMarker(text, marker, line) {
   const i = text.indexOf(marker);
   if (i < 0) return text.replace(/\s*$/, '\n') + line + '\n';

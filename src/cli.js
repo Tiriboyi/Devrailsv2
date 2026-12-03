@@ -38,6 +38,8 @@ ${c.bold('Setup')}
   models [set|on|off|reset] Which model runs each step (Claude Code commands/subagents, Copilot prompts)
   codeslice enable|disable  Connect CodeSlice (code structure and change impact over MCP; C# repos)
   codeslice status          Show the CodeSlice setup
+  uninstall                 Human only: remove devrailsv2 (keeps RFCs, change records, STATUS, CHANGELOG)
+                            [--dry-run] list what would change
 
 ${c.bold('Workflow')}
   ticket <id>               Fetch a ticket + screenshots into docs/analysis/ (gh:123, ado:456, or 123)
@@ -89,6 +91,7 @@ export async function main(argv) {
     auth: () => import('./commands/auth.js'),
     update: () => import('./commands/update.js'),
     doctor: () => import('./commands/doctor.js'),
+    uninstall: () => import('./commands/uninstall.js'),
     codeslice: () => import('./commands/codeslice.js'),
     models: () => import('./commands/models.js'),
     audit: () => import('./commands/audit.js'),

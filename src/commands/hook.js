@@ -18,6 +18,7 @@ export function bashRules(cfg) {
   const label = cfg.approval?.prLabel || 'rfc-approved';
   return [
     { re: /\brfc\s+(approve|reject)\b/, msg: 'Approving or rejecting an RFC is a human action. Ask the user to do it.' },
+    { re: /\bdevrailsv2(?:\.js)?\s+uninstall\b/, msg: 'Uninstalling devrailsv2 is a human action. Ask the user to run it.' },
     { re: /\bquick\b[^|;&\n]*--approve\b/, msg: 'Approving a fast-track RFC is a human action. Run `quick` without --approve and ask the user to approve it.' },
     { re: new RegExp(`\\b${label.replace(/[-]/g, '\\-')}\\b`), msg: `Adding or removing the "${label}" label is a human action.` },
     { re: /--no-verify\b|\bgit\s+commit\b[^|;&\n]*\s-n\b/, msg: 'Skipping git hooks (--no-verify) is not allowed.' },
