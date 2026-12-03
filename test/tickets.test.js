@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
-import { cliAsync, initRepo, read } from './helpers.js';
+import { cli, cliAsync, initRepo, read, tmpDir, git } from './helpers.js';
 import { parseSections, detectKind, readiness, extractImages } from '../src/tickets.js';
+import { parseGithubRemote, githubApiFor, githubHost, ghHostArgs, isGithubHost } from '../src/commands/auth.js';
 
 // 1x1 PNG
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -201,4 +202,49 @@ test('init writes GitHub issue forms and the ticket guide', async () => {
   assert.match(read(dir, 'docs/guides/ticket-format.md'), /ticket lint <id>/);
   const azureOnly = initRepo('forms-ado', ['--tracker', 'azure', '--ado-org', 'o', '--ado-project', 'p', '--ado-auth', 'pat-env']);
   assert.ok(!fs.existsSync(path.join(azureOnly, '.github/ISSUE_TEMPLATE')));
+});
+
+test('GitHub Enterprise: remotes, API URLs, gh --hostname and token hosts', () => {
+  assert.deepEqual(parseGithubRemote('https://github.com/me/demo.git'), { host: 'github.com', repo: 'me/demo' });
+  assert.deepEqual(parseGithubRemote('git@ghe.acme.com:team/my.app.git'), { host: 'ghe.acme.com', repo: 'team/my.app' });
+  assert.deepEqual(parseGithubRemote('ssh://git@ghe.acme.com:2222/team/app'), { host: 'ghe.acme.com', repo: 'team/app' });
+  assert.deepEqual(parseGithubRemote('https://octo.ghe.com/team/app'), { host: 'octo.ghe.com', repo: 'team/app' });
+  assert.deepEqual(parseGithubRemote('https://dev.azure.com/org/Proj/_git/app'), {});
+  assert.deepEqual(parseGithubRemote('git@ssh.dev.azure.com:v3/org/Proj/app'), {});
+
+  assert.equal(githubApiFor('github.com'), 'https://api.github.com');
+  assert.equal(githubApiFor('octo.ghe.com'), 'https://api.octo.ghe.com');
+  assert.equal(githubApiFor('ghe.acme.com'), 'https://ghe.acme.com/api/v3');
+
+  assert.equal(githubHost({}), 'github.com');
+  assert.equal(githubHost({ apiUrl: 'https://ghe.acme.com/api/v3' }), 'ghe.acme.com', 'older configs with only apiUrl');
+  assert.equal(githubHost({ apiUrl: 'https://api.octo.ghe.com' }), 'octo.ghe.com');
+  assert.deepEqual(ghHostArgs({}), []);
+  assert.deepEqual(ghHostArgs({ host: 'ghe.acme.com' }), ['--hostname', 'ghe.acme.com']);
+
+  const cloud = { host: 'octo.ghe.com', apiUrl: 'https://api.octo.ghe.com' };
+  assert.ok(isGithubHost(cloud, 'api.octo.ghe.com'));
+  assert.ok(isGithubHost(cloud, 'octo.ghe.com'), 'images live on the web host, not the API host');
+  assert.ok(isGithubHost(cloud, 'objects.octo.ghe.com'));
+  assert.ok(!isGithubHost(cloud, 'other.ghe.com'), 'another tenant never gets the token');
+  assert.ok(!isGithubHost(cloud, 'evil-octo.ghe.com'));
+  assert.ok(!isGithubHost({}, 'gist.github.com.evil.io'));
+});
+
+test('init detects GitHub Enterprise from the remote', () => {
+  const dir = tmpDir('ghes');
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'remote', 'add', 'origin', 'git@ghe.acme.com:team/app.git');
+  const r = cli(dir, ['init', '--yes', '--tracker', 'github', '--gh-auth', 'token-env']);
+  assert.equal(r.code, 0, r.out);
+  const gh = JSON.parse(read(dir, '.rails/config.json')).tracker.github;
+  assert.deepEqual([gh.repo, gh.host, gh.apiUrl], ['team/app', 'ghe.acme.com', 'https://ghe.acme.com/api/v3']);
+
+  const plain = tmpDir('gh-plain');
+  git(plain, 'init', '-q', '-b', 'main');
+  git(plain, 'remote', 'add', 'origin', 'https://github.com/me/demo.git');
+  assert.equal(cli(plain, ['init', '--yes', '--tracker', 'github', '--gh-auth', 'token-env']).code, 0);
+  const pgh = JSON.parse(read(plain, '.rails/config.json')).tracker.github;
+  assert.equal(pgh.repo, 'me/demo');
+  assert.ok(!('apiUrl' in pgh) && !('host' in pgh), 'github.com configs stay as before');
 });

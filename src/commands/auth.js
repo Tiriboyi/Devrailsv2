@@ -4,11 +4,44 @@ import { loadConfig, saveConfig } from '../config.js';
 const isWin = process.platform === 'win32';
 export const az = (args) => run('az', args, { shell: isWin });
 
-export function detectGithubRepo(root) {
-  const url = git(['remote', 'get-url', 'origin'], root).stdout;
-  const m = url.match(/github\.com[:/]([^/]+\/[^/.]+?)(?:\.git)?$/i);
-  return m ? m[1] : '';
+/** owner/repo and host from a git remote URL (github.com or GitHub Enterprise). Azure DevOps remotes don't match. */
+export function parseGithubRemote(url = '') {
+  const m = url.trim().match(/^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/i);
+  if (!m || /(^|\.)(dev\.azure\.com|visualstudio\.com)$/i.test(m[1])) return {};
+  return { host: m[1].toLowerCase().replace(/^ssh\./, ''), repo: m[2] };
 }
+export function detectGithub(root) {
+  return parseGithubRemote(git(['remote', 'get-url', 'origin'], root).stdout);
+}
+
+/** REST API base for a GitHub host: github.com, Enterprise Cloud with data residency (*.ghe.com) or Enterprise Server. */
+export function githubApiFor(host = 'github.com') {
+  host = host.toLowerCase();
+  if (host === 'github.com') return 'https://api.github.com';
+  if (host.endsWith('.ghe.com')) return `https://api.${host}`;
+  return `https://${host}/api/v3`;
+}
+
+/** Web host of the configured GitHub (what `gh --hostname` expects). */
+export function githubHost(gh = {}) {
+  if (gh.host) return gh.host.toLowerCase();
+  if (!gh.apiUrl) return 'github.com';
+  const h = new URL(gh.apiUrl).host.toLowerCase();
+  return h === 'api.github.com' ? 'github.com' : h.replace(/^api\./, '');
+}
+
+/** `--hostname` args for gh, only when not on github.com (so plain gh setups behave as before). */
+export const ghHostArgs = (gh = {}) => (githubHost(gh) === 'github.com' ? [] : ['--hostname', githubHost(gh)]);
+
+/** Hosts a GitHub token may be sent to: the API, github.com's own hosts, and the Enterprise host and its subdomains. */
+export function isGithubHost(gh, host) {
+  host = (host || '').toLowerCase();
+  if (host === new URL(githubApi(gh)).host.toLowerCase()) return true;
+  if (host === 'github.com' || host === 'api.github.com' || host.endsWith('.githubusercontent.com')) return true;
+  const web = githubHost(gh);
+  return web !== 'github.com' && (host === web || host.endsWith(`.${web}`));
+}
+
 export function detectAzure(root) {
   const url = git(['remote', 'get-url', 'origin'], root).stdout;
   const m = url.match(/dev\.azure\.com[:/](?:v3\/)?([^/]+)\/([^/]+)\//i) || url.match(/([^/.]+)\.visualstudio\.com\/([^/]+)\//i);
@@ -34,18 +67,27 @@ export async function configureTracker(root, flags = {}, current = {}) {
 
   if (provider === 'github' || provider === 'both') {
     const cur = current.github || {};
-    const repo = flags['gh-repo'] || (interactive ? await ask('GitHub repository (owner/name)', cur.repo || detectGithubRepo(root)) : cur.repo || detectGithubRepo(root));
+    const det = detectGithub(root);
+    const curHost = cur.host || (cur.apiUrl ? githubHost(cur) : '');
+    const host = (flags['gh-host'] || (interactive ? await ask('GitHub host (github.com, or your Enterprise host)', curHost || det.host || 'github.com') : curHost || det.host || 'github.com')).toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    const defRepo = cur.repo || (det.host === host ? det.repo : '') || '';
+    const repo = flags['gh-repo'] || (interactive ? await ask('GitHub repository (owner/name)', defRepo) : defRepo);
+    let apiUrl = '';
+    if (host !== 'github.com') {
+      const defApi = (host === curHost && cur.apiUrl) || githubApiFor(host);
+      apiUrl = flags['gh-api-url'] || (interactive ? await ask('GitHub API URL', defApi) : defApi);
+    }
     const auth =
       flags['gh-auth'] ||
       (interactive
         ? await select('How should devrailsv2 authenticate to GitHub?', [
-            { label: 'GitHub CLI', value: 'gh-cli', hint: 'recommended — uses `gh auth login`, nothing stored' },
+            { label: 'GitHub CLI', value: 'gh-cli', hint: `recommended — uses \`gh auth login${host === 'github.com' ? '' : ` --hostname ${host}`}\`, nothing stored` },
             { label: 'Token in an environment variable', value: 'token-env', hint: 'good for CI or machines without gh' },
           ], cur.auth || 'gh-cli')
         : cur.auth || 'gh-cli');
     let tokenEnv = flags['gh-token-env'] || cur.tokenEnv || 'GITHUB_TOKEN';
     if (auth === 'token-env' && interactive && !flags['gh-token-env']) tokenEnv = await ask('Environment variable that holds the token', tokenEnv);
-    t.github = { repo, auth, tokenEnv };
+    t.github = { repo, auth, tokenEnv, ...(apiUrl && { host, apiUrl }) };
   }
 
   if (provider === 'azure' || provider === 'both') {
@@ -86,9 +128,10 @@ export async function testAuth(cfg) {
   }
   if (t.github) {
     if (t.github.auth === 'gh-cli') {
-      const r = run('gh', ['auth', 'status']);
+      const hostArgs = ghHostArgs(t.github);
+      const r = run('gh', ['auth', 'status', ...hostArgs]);
       if (r.error) (ok = false), log.err('GitHub: `gh` is not installed. Install it from https://cli.github.com or switch to token auth.');
-      else if (!r.ok) (ok = false), log.err('GitHub: gh is not logged in. Run `gh auth login`.');
+      else if (!r.ok) (ok = false), log.err(`GitHub: gh is not logged in${hostArgs.length ? ` to ${hostArgs[1]}` : ''}. Run \`gh auth login${hostArgs.length ? ` --hostname ${hostArgs[1]}` : ''}\`.`);
       else log.ok(`GitHub: gh CLI authenticated${t.github.repo ? ` (repo ${t.github.repo})` : ''}`);
     } else {
       const token = process.env[t.github.tokenEnv];
@@ -148,7 +191,7 @@ export const adoHeaders = (pat) => ({
 export function describeTracker(t) {
   if (!t || t.provider === 'none') return 'none';
   const parts = [];
-  if (t.github) parts.push(`GitHub ${t.github.repo || '(repo not set)'} via ${t.github.auth === 'gh-cli' ? 'gh CLI' : `$${t.github.tokenEnv}`}`);
+  if (t.github) parts.push(`GitHub ${githubHost(t.github) === 'github.com' ? '' : `${githubHost(t.github)}/`}${t.github.repo || '(repo not set)'} via ${t.github.auth === 'gh-cli' ? 'gh CLI' : `$${t.github.tokenEnv}`}`);
   if (t.azure) parts.push(`Azure DevOps ${t.azure.org}/${t.azure.project} via ${t.azure.auth === 'az-cli' ? 'az CLI' : `$${t.azure.patEnv}`}`);
   return parts.join(' + ') + (t.provider === 'both' ? ` (default: ${t.default})` : '');
 }

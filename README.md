@@ -29,7 +29,7 @@ npx github:<you>/devrailsv2 init
 1. **Whole repository or one folder** (e.g. only `backend/` of a monorepo, see [Scoping](#scoping-only-part-of-a-repository-under-devrailsv2))
 2. **New blank repo, existing repo, or migration** (e.g. Node.js → C#, with the old code's folder)
 3. Stack, strictness (light / **standard** / strict), test command
-4. **Ticket tracker and how to authenticate**: GitHub (gh CLI or token env var), Azure DevOps (az CLI or PAT env var), both, or none. Change it any time with `devrailsv2 auth`. Tokens are never stored, only the environment variable name.
+4. **Ticket tracker and how to authenticate**: GitHub or GitHub Enterprise (gh CLI or token env var), Azure DevOps (az CLI or PAT env var), both, or none. Change it any time with `devrailsv2 auth`. Tokens are never stored, only the environment variable name.
 5. Who may approve RFCs (GitHub usernames and/or git emails), and the default decision owner
 6. Whether to connect **CodeSlice** (code structure and change impact; C# repos)
 
@@ -437,7 +437,15 @@ npx github:<you>/devrailsv2@latest update     # or: node .rails/tool/bin/devrail
   "approval": { "require": "either", "prLabel": "rfc-approved", "approvers": ["me", "me@example.com"] }
 }
 ```
-GitHub Enterprise / Azure DevOps Server: set `tracker.github.apiUrl` / `tracker.azure.baseUrl`.
+### GitHub Enterprise
+Both GitHub Enterprise Server and Enterprise Cloud with data residency (`*.ghe.com`) work. `init` and `devrailsv2 auth` detect the host from the `origin` remote, or ask for it (`--gh-host ghe.acme.com`), and store it with the API URL:
+```jsonc
+"github": { "repo": "team/app", "auth": "gh-cli", "tokenEnv": "GITHUB_TOKEN",
+            "host": "ghe.acme.com", "apiUrl": "https://ghe.acme.com/api/v3" }
+```
+The API URL defaults to `https://<host>/api/v3` (Server) or `https://api.<sub>.ghe.com` (data residency); override it with `--gh-api-url`. With gh CLI auth, devrailsv2 passes `--hostname <host>`, so log in with `gh auth login --hostname <host>`. Ticket screenshots get the token only on the API host, the Enterprise host and its subdomains. In CI the label check uses the `GITHUB_API_URL` that Actions sets.
+
+Azure DevOps Server: set `tracker.azure.baseUrl`.
 
 ## Troubleshooting
 ### CI: `vitest: not found` (or `jest`, `tsc`, … not found)

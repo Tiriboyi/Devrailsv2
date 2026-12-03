@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { findRoot, run, exists, write, read, template, today, stripHtml, toPosix, log, c, CLI, TEMPLATES } from '../util.js';
 import { loadConfig } from '../config.js';
-import { az, ghHeaders, adoHeaders, githubApi, adoBase } from './auth.js';
+import { az, ghHeaders, adoHeaders, githubApi, adoBase, ghHostArgs, isGithubHost } from './auth.js';
 import { ANALYSIS_DIR } from '../docs.js';
 import { extractImages, downloadImages, readiness, readinessMarkdown, hostOf } from '../tickets.js';
 
@@ -26,7 +26,7 @@ export function parseTicketRef(raw, cfg) {
 // ---------- GitHub ----------
 function githubToken(gh) {
   if (gh.auth === 'gh-cli') {
-    const r = run('gh', ['auth', 'token']);
+    const r = run('gh', ['auth', 'token', ...ghHostArgs(gh)]);
     return r.ok ? r.stdout : null;
   }
   return process.env[gh.tokenEnv] || null;
@@ -34,7 +34,7 @@ function githubToken(gh) {
 
 async function githubJson(gh, apiPath) {
   if (gh.auth === 'gh-cli') {
-    const r = run('gh', ['api', apiPath]);
+    const r = run('gh', ['api', ...ghHostArgs(gh), apiPath]);
     if (r.error) throw new Error('`gh` is not installed. Install it or run `devrailsv2 auth` to switch to token auth.');
     if (!r.ok) throw new Error(`gh failed: ${r.stderr || r.stdout}`);
     return JSON.parse(r.stdout);
@@ -53,8 +53,6 @@ async function fetchGithub(gh, id) {
   const comments = j.comments > 0 ? await githubJson(gh, `repos/${repoPath}/issues/${id}/comments?per_page=100`) : [];
   const labels = (j.labels || []).map((l) => (typeof l === 'string' ? l : l.name));
   const token = githubToken(gh);
-  const apiHost = hostOf(githubApi(gh));
-  const ghHost = (h) => h === apiHost || h === 'github.com' || h === 'api.github.com' || h.endsWith('.githubusercontent.com');
   return {
     ref: `GH#${j.number}`,
     title: j.title,
@@ -66,7 +64,7 @@ async function fetchGithub(gh, id) {
     acceptance: '',
     attachments: [],
     comments: (comments || []).map((cm) => ({ author: cm.user?.login || '?', body: cm.body || '' })),
-    authFor: (url) => (token && ghHost(hostOf(url)) ? { Authorization: `Bearer ${token}`, 'User-Agent': 'devrailsv2' } : { 'User-Agent': 'devrailsv2' }),
+    authFor: (url) => (token && isGithubHost(gh, hostOf(url)) ? { Authorization: `Bearer ${token}`, 'User-Agent': 'devrailsv2' } : { 'User-Agent': 'devrailsv2' }),
   };
 }
 
